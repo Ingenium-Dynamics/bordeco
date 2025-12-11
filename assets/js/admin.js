@@ -1,380 +1,341 @@
-let editingProductId = null;
-let editingCategoryId = null;
+/********************************************************************
+ *  ADMIN.JS – AUTOMOTORA  
+ *  Soporta:
+ *   ✔ Login + Logout Firebase  
+ *   ✔ Crear vehículo  
+ *   ✔ Editar vehículo  
+ *   ✔ Editar fotos (ver, borrar, agregar nuevas)  
+ *   ✔ Cambiar estado (vendido / disponible)  
+ *   ✔ Tabla de listados con primera foto  
+ ********************************************************************/
 
-document.addEventListener('DOMContentLoaded', () => {
-    loadProductsForAdmin();
-    loadCategoriesForAdmin();
-    
-    // Cargar categorías en el select del modal de productos
-    loadCategoriesForSelect();
+// =============================
+// CONFIG
+// =============================
+//const IMGBB_API_KEY = "TU_API_KEY_IMGBB"; // <-- REEMPLAZA ESTO
+
+let uploadedPhotosTemp = [];        // Fotos nuevas (subidas ahora)
+let existingPhotos = [];            // Fotos que ya tenía el producto
+let editingId = null;               // ID del producto en edición
+
+
+// =============================
+// LOGIN / LOGOUT
+// =============================
+window.login = async function () {
+    const email = document.getElementById("email").value.trim();
+    const pass = document.getElementById("password").value.trim();
+    try {
+        await firebase.auth().signInWithEmailAndPassword(email, pass);
+    } catch (e) {
+        alert("Error en login: " + e.message);
+    }
+};
+
+window.logout = async function () {
+    firebase.auth().signOut();
+};
+
+
+// =============================
+// AUTH STATE
+// =============================
+firebase.auth().onAuthStateChanged((user) => {
+    const login = document.getElementById("login-section");
+    const admin = document.getElementById("admin-section");
+
+    if (user) {
+        login.classList.add("d-none");
+        admin.classList.remove("d-none");
+        loadAdminList();
+    } else {
+        login.classList.remove("d-none");
+        admin.classList.add("d-none");
+    }
 });
 
-// PRODUCTOS
-// FUNCIÓN MODIFICADA PARA SUBIR IMÁGENES (ahora solo devuelve el nombre del archivo)
-async function handleImageUpload(fileInput, defaultImage = '') {
-    if (!fileInput.files || fileInput.files.length === 0) {
-        return defaultImage; // Mantener la imagen existente si no hay nueva
+
+// =============================
+// SUBIR FOTO A IMGBB
+// =============================
+async function uploadToImgBB(file) {
+    const fm = new FormData();
+    fm.append("image", file);
+
+    const resp = await fetch(
+        `https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`,
+        { method: "POST", body: fm }
+    );
+
+    const json = await resp.json();
+
+    if (!json?.data?.url) {
+        throw new Error("Error subiendo imagen a imgbb");
     }
-    
-    const file = fileInput.files[0];
-    return file.name; // Solo devolvemos el nombre del archivo
+
+    return json.data.url;
 }
 
-// FUNCIÓN MODIFICADA saveProduct
-async function saveProduct() {
-    const name = document.getElementById('productName').value;
-    const category = document.getElementById('productCategory').value;
-    const description = document.getElementById('productDescription').value;
-    const photo1Input = document.getElementById('productPhoto1');
-    const photo2Input = document.getElementById('productPhoto2');
-    
-    const currentImage1Preview = document.getElementById('currentImage1Preview');
-    const currentImage2Preview = document.getElementById('currentImage2Preview');
-    if (currentImage1Preview) {
-        currentImage1Preview.src = '';
-        currentImage1Preview.style.display = 'none';
-    }
-    if (currentImage2Preview) {
-        currentImage2Preview.src = '';
-        currentImage2Preview.style.display = 'none';
-    }
 
+// =============================
+// AGREGAR CAMPO DE FOTO
+// =============================
+function addPhotoField() {
+    const container = document.getElementById("images-container");
 
-    if (!name || !category || !description) {
-        alert('Por favor complete todos los campos requeridos');
-        return;
-    }
-    
-    try {
-        // Obtener nombres de archivo (no subimos a Firebase Storage)
-        let photo1Name = await handleImageUpload(photo1Input);
-        let photo2Name = '';
-        
-        if (photo2Input.files.length > 0) {
-            photo2Name = await handleImageUpload(photo2Input);
-        }
-        
-        // Validar que al menos hay una imagen (para nuevos productos)
-        if (!editingProductId && !photo1Name) {
-            alert('Debe seleccionar al menos una imagen para el producto');
-            return;
-        }
-        
-        // Estructura de datos con nombres de archivo
-        const productData = {
-            "nombre": name,
-            id_categoria: category,
-            "descripcion": description,
-            "foto1": photo1Name,
-            foto2: photo2Name
-        };
-        
-        if (editingProductId) {
-            // Para edición, mantener imagen anterior si no se sube nueva
-            const currentProduct = (await db.collection('productos').doc(editingProductId).get()).data();
-            if (!photo1Name && currentProduct["foto1"]) {
-                productData["foto1"] = currentProduct["foto1"];
-            }
-            if (!photo2Name && currentProduct.foto2) {
-                productData.foto2 = currentProduct.foto2;
-            }
-            
-            await db.collection('productos').doc(editingProductId).update(productData);
-        } else {
-            await db.collection('productos').add(productData);
-        }
-        
-        // Aquí deberías implementar la subida física del archivo a tu servidor
-        // Esto es un ejemplo conceptual:
-        if (photo1Input.files.length > 0) {
-            await uploadFileToServer(photo1Input.files[0], 'assets/productos/');
-        }
-        if (photo2Input.files.length > 0) {
-            await uploadFileToServer(photo2Input.files[0], 'assets/productos/');
-        }
-        
-        document.getElementById('productForm').reset();
-        bootstrap.Modal.getInstance(document.getElementById('addProductModal')).hide();
-        editingProductId = null;
-        loadProductsForAdmin();
-    } catch (error) {
-        console.error("Error guardando producto:", error);
-        alert('Error guardando producto: ' + error.message);
-    }
+    const wrapper = document.createElement("div");
+    wrapper.className = "mb-3 border p-2 rounded";
+
+    wrapper.innerHTML = `
+        <input type="file" class="form-control mb-2 img-input" accept="image/*">
+        <img class="preview" style="display:none;width:140px;height:100px;object-fit:cover;border:1px solid #ddd;border-radius:6px;">
+        <button class="btn btn-danger btn-sm mt-2 remove-field">Eliminar</button>
+    `;
+
+    // botón eliminar campo
+    wrapper.querySelector(".remove-field").onclick = () => wrapper.remove();
+
+    // cuando cambia la foto
+    wrapper.querySelector(".img-input").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const preview = wrapper.querySelector(".preview");
+        preview.src = URL.createObjectURL(file);
+        preview.style.display = "block";
+
+        // subir a imgbb
+        const url = await uploadToImgBB(file);
+
+        uploadedPhotosTemp.push(url);
+        renderPhotoPreview();
+    };
+
+    container.appendChild(wrapper);
 }
 
-// Función de ejemplo para subir archivos al servidor (debes implementarla)
-async function uploadFileToServer(file, directory) {
-    // Implementación dependerá de tu backend
-    console.log(`Simulando subida de ${file.name} a ${directory}`);
-    // En un caso real, usarías fetch o XMLHttpRequest para enviar el archivo
-    return new Promise((resolve) => {
-        setTimeout(() => {
-            console.log(`Archivo ${file.name} subido exitosamente`);
-            resolve();
-        }, 1000);
+window.addPhotoField = addPhotoField; // por si HTML lo llama
+
+
+// =============================
+// RENDERIZAR PREVIEW
+// =============================
+function renderPhotoPreview() {
+    const preview = document.getElementById("previewContainer");
+    preview.innerHTML = "";
+
+    // Fotos antiguas (modo editar)
+    existingPhotos.forEach((url, i) => {
+        const div = document.createElement("div");
+        div.className = "d-inline-block me-2 text-center";
+        div.innerHTML = `
+            <img src="${url}" style="width:120px;height:90px;object-fit:cover;border:1px solid #ccc;border-radius:6px;">
+            <br>
+            <button class="btn btn-sm btn-outline-danger mt-1" onclick="removeExistingPhoto(${i})">Eliminar</button>
+        `;
+        preview.appendChild(div);
+    });
+
+    // Fotos nuevas
+    uploadedPhotosTemp.forEach((url, i) => {
+        const div = document.createElement("div");
+        div.className = "d-inline-block me-2 text-center";
+        div.innerHTML = `
+            <img src="${url}" style="width:120px;height:90px;object-fit:cover;border:1px solid #ccc;border-radius:6px;">
+            <br>
+            <button class="btn btn-sm btn-outline-danger mt-1" onclick="removeNewPhoto(${i})">Eliminar</button>
+        `;
+        preview.appendChild(div);
     });
 }
 
-// FUNCIÓN MODIFICADA loadProductsForAdmin para mostrar imágenes locales
-async function loadProductsForAdmin() {
-    const table = document.getElementById('products-table');
-    table.innerHTML = '<tr><td colspan="4" class="text-center"><div class="spinner-border text-primary" role="status"></div></td></tr>';
-    
-    try {
-        const querySnapshot = await db.collection('productos').get();
-        
-        if (querySnapshot.empty) {
-            table.innerHTML = '<tr><td colspan="4" class="text-center">No hay productos</td></tr>';
-            return;
-        }
-        
-        table.innerHTML = '';
-        
-        const categoriesSnapshot = await db.collection('categorias').get();
-        const categories = {};
-        categoriesSnapshot.forEach(doc => {
-            categories[doc.id] = doc.data().descripcion;
-        });
-        
-        querySnapshot.forEach(doc => {
-            const product = doc.data();
-            const categoryName = categories[product.id_categoria] || 'Desconocida';
-            
-            // Construir rutas locales a las imágenes
-            const image1Path = product["foto1"] ? `assets/productos/${product["foto1"]}` : 'assets/default-product.jpg';
-            const image2Path = product.foto2 ? `assets/productos/${product.foto2}` : '';
-            
-            table.innerHTML += `
-                <tr>
-                    
-                    <td>${product["nombre"]}</td>
-                    <td>${categoryName}</td>
-                    <td>${product["descripcion"]?.substring(0, 50) || 'Sin descripción'}...</td>
-                    <td><img src="${image1Path}" alt="${product["nombre"]}" style="max-height: 50px;"></td>
-                    <td><img src="${image2Path}" alt="${product["nombre"]}" style="max-height: 50px;"></td>
-                    <td>
-                        <button class="btn btn-sm btn-warning" onclick="editProduct('${doc.id}')">Editar</button>
-                        <button class="btn btn-sm btn-danger" onclick="deleteProduct('${doc.id}')">Eliminar</button>
-                    </td>
-                </tr>
-            `;
-        });
-    } catch (error) {
-        console.error("Error cargando productos:", error);
-        table.innerHTML = '<tr><td colspan="4" class="text-center">Error cargando productos</td></tr>';
-    }
-}
+window.removeExistingPhoto = function (i) {
+    existingPhotos.splice(i, 1);
+    renderPhotoPreview();
+};
 
-// FUNCIÓN MODIFICADA editProduct para manejar imágenes locales
-async function editProduct(productId) {
-    try {
-        const doc = await db.collection('productos').doc(productId).get();
-        if (!doc.exists) {
-            alert('Producto no encontrado');
-            return;
-        }
-        
-        const product = doc.data();
-        document.getElementById('productName').value = product["nombre"];
-        document.getElementById('productDescription').value = product["descripcion"];
-        
-        // Obtener referencias a los elementos de vista previa
-        const currentImage1Preview = document.getElementById('currentImage1Preview');
-        const currentImage2Preview = document.getElementById('currentImage2Preview');
-        
-        // Mostrar vista previa de imágenes actuales si existen
-        if (product["foto1"] && currentImage1Preview) {
-            currentImage1Preview.src = `assets/productos/${product["foto1"]}`;
-            currentImage1Preview.style.display = 'block';
-        } else if (currentImage1Preview) {
-            currentImage1Preview.style.display = 'none';
-        }
-        
-        if (product.foto2 && currentImage2Preview) {
-            currentImage2Preview.src = `assets/productos/${product.foto2}`;
-            currentImage2Preview.style.display = 'block';
-        } else if (currentImage2Preview) {
-            currentImage2Preview.style.display = 'none';
-        }
-        
-        // Seleccionar categoría
-        const categorySelect = document.getElementById('productCategory');
-        if (categorySelect) {
-            for (let i = 0; i < categorySelect.options.length; i++) {
-                if (categorySelect.options[i].value === product.id_categoria) {
-                    categorySelect.selectedIndex = i;
-                    break;
-                }
-            }
-        }
-        
-        editingProductId = productId;
-        new bootstrap.Modal(document.getElementById('addProductModal')).show();
-    } catch (error) {
-        console.error("Error editando producto:", error);
-        alert('Error al cargar el producto para edición');
-    }
-}
+window.removeNewPhoto = function (i) {
+    uploadedPhotosTemp.splice(i, 1);
+    renderPhotoPreview();
+};
 
-// FUNCIÓN PARA ELIMINAR PRODUCTO (ACTUALIZADA PARA ELIMINAR IMÁGENES)
-async function deleteProduct(productId) {
-    if (!confirm('¿Está seguro de eliminar este producto y sus imágenes asociadas?')) return;
-    
+
+// =============================
+// GUARDAR PRODUCTO
+// =============================
+document.getElementById("form-producto").onsubmit = async (e) => {
+    e.preventDefault();
+
+    const nombre = document.getElementById("nombre").value.trim();
+    const descripcion = document.getElementById("descripcion").value.trim();
+    const precio = Number(document.getElementById("precio").value);
+    const anio = document.getElementById("anio").value.trim();
+    const km = Number(document.getElementById("kilometraje").value);
+    const estado = (document.getElementById("estado").value);
+    const transmision = (document.getElementById("transmision").value);
+    const combustible = (document.getElementById("combustible").value);
+    const fotosFinales = [...existingPhotos, ...uploadedPhotosTemp];
+
+    const data = {
+        nombre,
+        descripcion,
+        precio,
+        anio,
+        kilometraje: km,
+        fotos: fotosFinales,
+        estado:estado,
+        transmision:transmision,
+        combustible:combustible,
+        estado_registro: "disponible",
+        creado_en: firebase.firestore.FieldValue.serverTimestamp()
+    };
+
     try {
-        // Primero obtenemos el producto para tener las URLs de las imágenes
-        const doc = await db.collection('productos').doc(productId).get();
-        if (doc.exists) {
-            const product = doc.data();
-            
-            // Función para eliminar imagen de Storage
-            const deleteImage = async (url) => {
-                if (!url) return;
-                try {
-                    const imageRef = storage.refFromURL(url);
-                    await imageRef.delete();
-                } catch (error) {
-                    console.warn("Error eliminando imagen:", url, error);
-                }
-            };
-            
-            // Eliminar ambas imágenes
-            await deleteImage(product["foto1"]);
-            await deleteImage(product.foto2);
+        if (editingId) {
+            await db.collection("productos").doc(editingId).update(data);
+            alert("Vehículo actualizado");
+        } else {
+            await db.collection("productos").add(data);
+            alert("Vehículo registrado");
         }
-        
-        // Finalmente eliminamos el documento
-        await db.collection('productos').doc(productId).delete();
-        loadProductsForAdmin();
-    } catch (error) {
-        console.error("Error eliminando producto:", error);
-        alert('Error al eliminar el producto');
-    }
-}
-
-// CATEGORÍAS
-async function loadCategoriesForAdmin() {
-    const table = document.getElementById('categories-table');
-    table.innerHTML = '<tr><td colspan="3" class="text-center"><div class="spinner-border text-primary" role="status"></div></td></tr>';
-    
-    try {
-        const querySnapshot = await db.collection('categorias').get();
-        
-        if (querySnapshot.empty) {
-            table.innerHTML = '<tr><td colspan="3" class="text-center">No hay categorías</td></tr>';
-            return;
-        }
-        
-        table.innerHTML = '';
-        
-        querySnapshot.forEach(doc => {
-            const category = doc.data();
-            
-            table.innerHTML += `
-                <tr>
-                    <td>${doc.id}</td>
-                    <td>${category.descripcion}</td>
-                    <td>
-                        <button class="btn btn-sm btn-warning" onclick="editCategory('${doc.id}')">Editar</button>
-                        <button class="btn btn-sm btn-danger" onclick="deleteCategory('${doc.id}')">Eliminar</button>
-                    </td>
-                </tr>
-            `;
-        });
-    } catch (error) {
-        console.error("Error cargando categorías:", error);
-        table.innerHTML = '<tr><td colspan="3" class="text-center">Error cargando categorías</td></tr>';
-    }
-}
-
-async function loadCategoriesForSelect() {
-    const select = document.getElementById('productCategory');
-    select.innerHTML = '<option value="">Seleccione una categoría</option>';
-    
-    try {
-        const querySnapshot = await db.collection('categorias').get();
-        
-        querySnapshot.forEach(doc => {
-            const category = doc.data();
-            select.innerHTML += `<option value="${doc.id}">${category.descripcion}</option>`;
-        });
-    } catch (error) {
-        console.error("Error cargando categorías:", error);
-    }
-}
-
-async function saveCategory() {
-    const description = document.getElementById('categoryDescription').value;
-    
-    if (!description) {
-        alert('Por favor ingrese una descripción');
+    } catch (e) {
+        alert("Error guardando producto: " + e.message);
         return;
     }
-    
-    try {
-        const categoryData = {
-            descripcion: description
-        };
-        
-        if (editingCategoryId) {
-            // Actualizar categoría existente
-            await db.collection('categorias').doc(editingCategoryId).update(categoryData);
-        } else {
-            // Crear nueva categoría
-            await db.collection('categorias').add(categoryData);
-        }
-        
-        // Limpiar formulario y cerrar modal
-        document.getElementById('categoryForm').reset();
-        bootstrap.Modal.getInstance(document.getElementById('addCategoryModal')).hide();
-        editingCategoryId = null;
-        
-        // Recargar tablas
-        loadCategoriesForAdmin();
-        loadCategoriesForSelect();
-    } catch (error) {
-        console.error("Error guardando categoría:", error);
-        alert('Error guardando categoría');
-    }
+
+    // limpiar estados
+    editingId = null;
+    existingPhotos = [];
+    uploadedPhotosTemp = [];
+
+    // cerrar modal
+    afterSaveSuccess();
+};
+
+
+// =============================
+// CERRAR MODAL + RECARGAR LISTA
+// =============================
+function afterSaveSuccess() {
+    const modalEl = document.getElementById("productoModal");
+    const modal = bootstrap.Modal.getInstance(modalEl);
+    if (modal) modal.hide();
+
+    document.getElementById("form-producto").reset();
+    document.getElementById("images-container").innerHTML = "";
+    document.getElementById("previewContainer").innerHTML = "";
+
+    loadAdminList();
 }
 
-async function editCategory(categoryId) {
-    try {
-        const doc = await db.collection('categorias').doc(categoryId).get();
-        if (!doc.exists) {
-            alert('Categoría no encontrada');
-            return;
-        }
-        
-        const category = doc.data();
-        document.getElementById('categoryDescription').value = category.descripcion;
-        
-        editingCategoryId = categoryId;
-        
-        // Mostrar modal
-        const modal = new bootstrap.Modal(document.getElementById('addCategoryModal'));
-        modal.show();
-    } catch (error) {
-        console.error("Error editando categoría:", error);
-    }
+
+// =============================
+// LISTA DEL ADMIN (TABLA)
+// =============================
+async function loadAdminList() {
+    const tbody = document.getElementById("admin-list");
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center">Cargando...</td></tr>`;
+
+    const snap = await db.collection("productos")
+        .orderBy("estado_registro", "desc")
+        .get();
+
+    let html = "";
+
+    snap.forEach((doc) => {
+        const d = doc.data();
+
+        const foto = d.fotos && d.fotos.length
+            ? d.fotos[0]
+            : "https://via.placeholder.com/140x100?text=Sin+Foto";
+
+        html += `
+            <tr>
+                <td><img src="${foto}" style="width:120px;height:90px;object-fit:cover;border-radius:6px;"></td>
+                <td>${d.nombre}</td>
+                <td>${d.anio}</td>
+                <td>$ ${d.precio.toLocaleString()}</td>
+
+                <!-- MOSTRAR SOLO EL CAMPO ESTADO -->
+                <td>
+                    <span class="badge ${d.estado === "nuevo" ? "bg-primary" : "bg-secondary"}">
+                        ${d.estado}
+                    </span>
+                </td>
+
+                <td>
+                    <button class="btn btn-warning btn-sm me-1 btn-edit" data-id="${doc.id}">Editar</button>
+
+                    <button class="btn btn-danger btn-sm btn-sell" data-id="${doc.id}">
+                        ${d.estado_registro === "vendido" ? "Reactivar" : "Vender"}
+                    </button>
+                </td>
+            </tr>
+        `;
+    });
+
+    tbody.innerHTML = html;
+
+    // ================================
+    // CONECTAR LOS EVENTOS CORRECTAMENTE
+    // ================================
+    document.querySelectorAll(".btn-edit").forEach(btn => {
+        btn.addEventListener("click", () => {
+            window.editarItem(btn.dataset.id);
+        });
+    });
+
+    document.querySelectorAll(".btn-sell").forEach(btn => {
+        btn.addEventListener("click", () => {
+            window.marcarVendido(btn.dataset.id);
+        });
+    });
 }
 
-async function deleteCategory(categoryId) {
-    if (!confirm('¿Está seguro de eliminar esta categoría? Los productos asociados no se eliminarán.')) return;
-    
-    try {
-        await db.collection('categorias').doc(categoryId).delete();
-        loadCategoriesForAdmin();
-        loadCategoriesForSelect();
-    } catch (error) {
-        console.error("Error eliminando categoría:", error);
-    }
+
+
+// =============================
+// MARCAR COMO VENDIDO / DISPONIBLE
+// =============================
+async function marcarVendido(id) {
+    const ref = db.collection("productos").doc(id);
+    const snap = await ref.get();
+    const est = snap.data().estado_registro;
+
+    await ref.update({ estado_registro: est === "vendido" ? "disponible" : "vendido" });
+    loadAdminList();
 }
 
-// FUNCIONES UTILES
-async function uploadImage(file) {
-    const storageRef = storage.ref();
-    const fileRef = storageRef.child(`productos/${Date.now()}_${file.name}`);
-    await fileRef.put(file);
-    return await fileRef.getDownloadURL();
+window.marcarVendido = marcarVendido;
+
+
+// =============================
+// EDITAR VEHÍCULO
+// =============================
+async function editarItem(id) {
+    editingId = id;
+
+    const snap = await db.collection("productos").doc(id).get();
+    const d = snap.data();
+
+    // completar campos
+    document.getElementById("nombre").value = d.nombre;
+    document.getElementById("descripcion").value = d.descripcion;
+    document.getElementById("precio").value = d.precio;
+    document.getElementById("anio").value = d.anio;
+    document.getElementById("kilometraje").value = d.kilometraje;
+    document.getElementById("estado").value = d.estado;
+    document.getElementById("transmision").value = d.transmision;
+    document.getElementById("combustible").value = d.combustible;
+
+    existingPhotos = d.fotos || [];
+    uploadedPhotosTemp = [];
+
+    renderPhotoPreview();
+
+    // abrir modal
+    const modal = new bootstrap.Modal(document.getElementById("productoModal"));
+    modal.show();
 }
+
+window.editarItem = editarItem;

@@ -8,9 +8,14 @@ const firebaseConfig = {
   appId: "1:141244353424:web:9510b980ffc75616cec115"
 };
 
+
+
 // Inicializar Firebase
 firebase.initializeApp(firebaseConfig);
 
 // Referencias a Firestore
 const db = firebase.firestore();
-const storage = firebase.storage();
+//const storage = firebase.storage();
+
+const IMGBB_API_KEY = 'c2a15ac3086603371f6eb4da7aee2173';
+const auth = firebase.auth();
