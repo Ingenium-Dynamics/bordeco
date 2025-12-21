@@ -1,13 +1,44 @@
-        .hero-section {
+        /*.hero-section {
             background: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url('img/hero-bg.jpg');
             background-size: cover;
             background-position: center;
             color: white;
             padding: 100px 0;
-        }
+        }*/
         .product-preview {
             transition: transform 0.3s;
         }
         .product-preview:hover {
             transform: translateY(-5px);
+        }
+         /* HERO */
+        .hero {
+    background: linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,.6)),
+    url('https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1600&q=80')
+    center/cover no-repeat;
+    min-height: 70vh;
+        }
+
+        .hero h1 {
+            font-size: 3rem;
+            font-weight: 700;
+            color:white;           
+        }
+
+        .hero p {
+            font-size: 1.25rem;
+            max-width: 600px;
+            color:white;
+        }
+
+        /* QUIENES SOMOS */
+        .about-icon {
+            font-size: 2.5rem;
+            color: #ffc107;
+        }
+
+        /* FOOTER */
+        footer {
+            background: #111;
+            color: #bbb;
         }
